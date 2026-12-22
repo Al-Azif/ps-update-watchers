@@ -1,0 +1,165 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify tagged release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install development tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Verify tag matches package version
+        run: python scripts/check_version.py "${{ github.ref_name }}"
+      - name: Lint and type-check
+        run: |
+          ruff check .
+          ruff format --check .
+          mypy ps_update_core.py ps_update_watchers scripts packaging tests
+      - name: Validate Agent Skill
+        run: python scripts/validate_skill.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+  build-python:
+    name: Build Python distributions and skill
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Build sdist and wheel
+        run: python -m build
+      - name: Check distribution metadata
+        run: python -m twine check dist/*
+      - name: Test wheel in a clean virtual environment
+        run: |
+          python -m venv wheel-smoke
+          wheel-smoke/bin/python -m pip install --no-deps dist/*.whl
+          wheel-smoke/bin/ps4-update-check --version
+          wheel-smoke/bin/ps5-update-check --version
+          wheel-smoke/bin/ps-update-check --version
+          wheel-smoke/bin/python -m ps_update_watchers --version
+      - name: Package Agent Skill
+        run: python scripts/package_skill.py --output-dir release-assets
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-python
+          path: dist/*
+          if-no-files-found: error
+      - name: Upload Agent Skill
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-skill
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: vars.PUBLISH_TO_PYPI == 'true'
+    needs: build-python
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/ps-update-watchers
+    permissions:
+      id-token: write
+    steps:
+      - name: Download Python distributions
+        uses: actions/download-artifact@v8
+        with:
+          name: release-python
+          path: dist
+      - name: Publish distributions with Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  build-binaries:
+    name: Standalone ${{ matrix.key }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: linux
+            os: ubuntu-latest
+          - key: windows
+            os: windows-latest
+          - key: macos
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Build and smoke-test standalone executables
+        run: python scripts/build_binaries.py
+      - name: Package executables
+        run: python scripts/package_binaries.py --dist-dir build/binaries --output-dir release-assets --version "${{ github.ref_name }}"
+      - name: Upload standalone archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-binaries-${{ matrix.key }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  github-release:
+    name: Create GitHub Release
+    needs: [build-python, build-binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Download all release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate aggregate SHA-256 manifest
+        run: python scripts/generate_checksums.py release-assets
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release-assets/* --generate-notes --title "PS Update Watchers $GITHUB_REF_NAME"
+          fi

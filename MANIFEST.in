@@ -1,0 +1,13 @@
+include CHANGELOG.md
+include LICENSE
+include README.md
+include ps4-update-check.py
+include ps5-update-check.py
+include ps_update_core.py
+include pyproject.toml
+recursive-include .github *.yml
+recursive-include docs *.md
+recursive-include packaging *.py
+recursive-include scripts *.py
+recursive-include skills *.md *.py
+recursive-include tests *.py

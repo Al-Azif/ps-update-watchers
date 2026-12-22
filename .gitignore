@@ -1,0 +1,50 @@
+# Python and tooling caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+*.egg-info/
+
+# Packaging and release outputs
+/build/
+/dist/
+/release-assets/
+*.spec
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# PS Update Watcher runtime output
+/System/
+/Recovery/
+*.log
+*.log.[0-9]*
+/.ps-update-check.lock
+/.ps4-update-check.lock
+/.ps5-update-check.lock
+/.ps4-updatelist.last-modified
+/.ps5-updatelist.last-modified
+/.ps4-updatelist.*.last-modified
+/.ps5-updatelist.*.last-modified
+/ps4-updatelist_*.xml
+/updatelist_*.xml
+*.PUP
+*.partial
+*.part
